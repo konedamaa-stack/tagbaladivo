@@ -15,7 +15,7 @@
   <meta name="format-detection" content="telephone=no">
 
   <!-- Icons & Manifest -->
-  <link rel="stylesheet" href="css/style.css?v=20261206-v68">
+  <link rel="stylesheet" href="css/style.css?v=20261221-v69">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="icon.svg">
@@ -1188,38 +1188,8 @@
               </div>
             </div>
 
-            <!-- Cartes KPI de Synthèse de l'Événement -->
-            <div class="kpi-grid" style="margin-bottom: 24px;">
-              <div class="kpi-card" style="border-left: 3px solid var(--emerald-500);">
-                <span class="kpi-title">Total Encaissé Événement</span>
-                <div class="kpi-value" style="color: var(--emerald-400);" id="kpiEventTotalEncaiss">0 FCFA</div>
-                <div class="kpi-sub" id="kpiEventPaidCountSub">0 versement(s) reçu(s)</div>
-              </div>
-
-              <div class="kpi-card" style="border-left: 3px solid var(--gold-500); cursor: pointer;" onclick="document.getElementById('filterEventStatusSelect').value='PAID'; renderCotisationsEventsTracking();" title="Cliquer pour afficher les membres à jour">
-                <span class="kpi-title">Membres Ayant Cotisé</span>
-                <div class="kpi-value" style="color: var(--gold-400);" id="kpiEventPaidMembersCount">0 / 0</div>
-                <div class="kpi-sub" id="kpiEventPercentSub">0% de taux de participation</div>
-              </div>
-
-              <div class="kpi-card" style="border-left: 3px solid var(--rose-500); cursor: pointer;" onclick="document.getElementById('filterEventStatusSelect').value='LATE'; renderCotisationsEventsTracking();" title="Cliquer pour filtrer les retards">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                  <span class="kpi-title">Reste à Recouvrer</span>
-                  <span style="font-size: 10px; color: var(--rose-400); font-weight: 700; background: rgba(244,63,94,0.15); padding: 2px 6px; border-radius: 4px;">⚠️ Filtrer</span>
-                </div>
-                <div class="kpi-value" style="color: var(--rose-400);" id="kpiEventResteRecouvrer">0 FCFA</div>
-                <div class="kpi-sub" id="kpiEventPendingCountSub">0 membre(s) en attente</div>
-              </div>
-
-              <div class="kpi-card" style="border-left: 3px solid var(--cyan-500);">
-                <span class="kpi-title">Budget Objectif Attendu</span>
-                <div class="kpi-value" style="color: var(--cyan-400);" id="kpiEventTotalAttendu">0 FCFA</div>
-                <div class="kpi-sub">Calculé sur la totalité des membres</div>
-              </div>
-            </div>
-
-            <!-- Tableau nominatif de tous les membres pour cet événement -->
-            <div class="card-panel">
+            <!-- Tableau nominatif de tous les membres pour cet événement (en haut sous le sélecteur) -->
+            <div class="card-panel" style="margin-bottom: 24px;">
               <div class="card-header-flex">
                 <div>
                   <h3 style="font-size: 16px;">👥 Liste Nominative & Statut des Membres pour ce Versement</h3>
@@ -1261,6 +1231,36 @@
                     <!-- Rempli dynamiquement par JS -->
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            <!-- Cartes KPI de Synthèse de l'Événement (en bas sous le tableau) -->
+            <div class="kpi-grid" style="margin-bottom: 12px;">
+              <div class="kpi-card" style="border-left: 3px solid var(--emerald-500);">
+                <span class="kpi-title">Total Encaissé Événement</span>
+                <div class="kpi-value" style="color: var(--emerald-400);" id="kpiEventTotalEncaiss">0 FCFA</div>
+                <div class="kpi-sub" id="kpiEventPaidCountSub">0 versement(s) reçu(s)</div>
+              </div>
+
+              <div class="kpi-card" style="border-left: 3px solid var(--gold-500); cursor: pointer;" onclick="document.getElementById('filterEventStatusSelect').value='PAID'; renderCotisationsEventsTracking();" title="Cliquer pour afficher les membres à jour">
+                <span class="kpi-title">Membres Ayant Cotisé</span>
+                <div class="kpi-value" style="color: var(--gold-400);" id="kpiEventPaidMembersCount">0 / 0</div>
+                <div class="kpi-sub" id="kpiEventPercentSub">0% de taux de participation</div>
+              </div>
+
+              <div class="kpi-card" style="border-left: 3px solid var(--rose-500); cursor: pointer;" onclick="document.getElementById('filterEventStatusSelect').value='LATE'; renderCotisationsEventsTracking();" title="Cliquer pour filtrer les retards">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                  <span class="kpi-title">Reste à Recouvrer</span>
+                  <span style="font-size: 10px; color: var(--rose-400); font-weight: 700; background: rgba(244,63,94,0.15); padding: 2px 6px; border-radius: 4px;">⚠️ Filtrer</span>
+                </div>
+                <div class="kpi-value" style="color: var(--rose-400);" id="kpiEventResteRecouvrer">0 FCFA</div>
+                <div class="kpi-sub" id="kpiEventPendingCountSub">0 membre(s) en attente</div>
+              </div>
+
+              <div class="kpi-card" style="border-left: 3px solid var(--cyan-500);">
+                <span class="kpi-title">Budget Objectif Attendu</span>
+                <div class="kpi-value" style="color: var(--cyan-400);" id="kpiEventTotalAttendu">0 FCFA</div>
+                <div class="kpi-sub">Calculé sur la totalité des membres</div>
               </div>
             </div>
 
@@ -3258,10 +3258,10 @@
 
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/data.js?v=20261206-v68"></script>
-  <script src="js/supabase.js?v=20261206-v68"></script>
-  <script src="js/app.js?v=20261206-v68"></script>
-  <script src="js/print.js?v=20261206-v68"></script>
+  <script src="js/data.js?v=20261221-v69"></script>
+  <script src="js/supabase.js?v=20261221-v69"></script>
+  <script src="js/app.js?v=20261221-v69"></script>
+  <script src="js/print.js?v=20261221-v69"></script>
 
   <!-- Enregistrement Service Worker & Mode Hors-Ligne Automatique -->
   <script>
@@ -3269,7 +3269,7 @@
       if (window.caches) {
         caches.keys().then((keys) => {
           keys.forEach((k) => {
-            if (k !== 'tagba-pwa-v68') caches.delete(k);
+            if (k !== 'tagba-pwa-v69') caches.delete(k);
           });
         });
       }
@@ -3281,9 +3281,9 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js?v=20261206-v68')
+        navigator.serviceWorker.register('sw.js?v=20261221-v69')
           .then((reg) => {
-            console.log('✅ ServiceWorker actif (Mode Hors-Ligne v68) :', reg.scope);
+            console.log('✅ ServiceWorker actif (Mode Hors-Ligne v69) :', reg.scope);
             if (reg.update) reg.update();
           })
           .catch((err) => console.warn('⚠️ Enregistrement ServiceWorker :', err));

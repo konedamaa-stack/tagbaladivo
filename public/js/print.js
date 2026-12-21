@@ -452,7 +452,7 @@
   // ============================================================
   function printFamiliesAndMembersReport() {
     const data = getDbData();
-    const members = [...(data.members || [])].sort((a,b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
+    const members = [...(data.members || [])].sort((a, b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
     const families = data.families || [];
     const curr = data.config?.currency || 'FCFA';
 
@@ -870,13 +870,32 @@
     executeTagbaPrint(html, (selectMonth && selectMonth !== 'ALL') ? `TAGBA_Journal_Recus_${selectMonth.replace(/\s+/g, '_')}` : 'TAGBA_Journal_General_Recus');
   }
 
+  function matchesPrintEvent(c, targetEvt) {
+    if (typeof window.doesCotisationMatchEvent === 'function') {
+      return window.doesCotisationMatchEvent(c, targetEvt);
+    }
+    if (!c || !targetEvt) return false;
+    const targetId = targetEvt.id;
+    const cEvtId = c.eventId || c.evenementId || c.evenement_id || null;
+    if (cEvtId) return cEvtId === targetId;
+    const t = (c.type || '').toLowerCase();
+    const p = (c.periode || '').toLowerCase().trim();
+    const activeTitle = (targetEvt.titre || '').toLowerCase().trim();
+    const isEvtType = t.includes('venement') || t.includes('vènement') || t.includes('personnalis');
+    if (activeTitle && p && (p === activeTitle || p.includes(activeTitle))) {
+      return isEvtType || p.includes('sacrifice') || p.includes('khoroko');
+    }
+    const isKhorokoTarget = targetId === 'evt-1793537365392' || activeTitle.includes('khoroko');
+    return !!(isKhorokoTarget && isEvtType && (p.includes('khoroko') || (p.includes('sacrifice') && !p.includes('divo'))));
+  }
+
   // ============================================================
   // 6. ÉTAT DE COTISATION PAR ÉVÉNEMENT / SACRIFICE
   // ============================================================
   function printEventCotisationsReport(eventId, filterMode = 'all') {
     const data = getDbData();
     const curr = data.config?.currency || 'FCFA';
-    const members = [...(data.members || [])].sort((a,b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
+    const members = [...(data.members || [])].sort((a, b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
 
     // Récupérer l'événement ciblé ou l'actif
     let activeEvt = null;
@@ -920,12 +939,7 @@
           isMem = (m.fullName.trim().toLowerCase() === c.memberName.trim().toLowerCase());
         }
         if (!isMem) return false;
-        if (c.evenementId && c.evenementId === targetEvtId) return true;
-        if (c.eventId && c.eventId === targetEvtId) return true;
-        const isEvtType = c.type === 'Événement' || c.type === 'Evenement' || c.type === 'événement';
-        if (isEvtType && (!c.evenementId && !c.eventId || c.evenementId === targetEvtId || c.eventId === targetEvtId)) return true;
-        if (c.periode && (c.periode === activeEvt.titre || c.periode.includes(activeEvt.titre))) return true;
-        return false;
+        return matchesPrintEvent(c, activeEvt);
       });
 
       const montantPaye = eventCotis.reduce((s, c) => s + Number(c.montant || 0), 0);
@@ -1125,19 +1139,9 @@
     if (amt1 === null || isNaN(amt1) || amt1 <= 0) amt1 = 4000;
     if (amt2 !== null && (isNaN(amt2) || amt2 <= 0)) amt2 = null;
 
-    // Récupérer tous les versements rattachés à cet événement
-    const eventCotisations = (data.cotisations || []).filter(c => {
-      const t = (c.type || '').toLowerCase();
-      const p = (c.periode || '').toLowerCase();
-      const activeTitle = eventTitle.toLowerCase();
-      const matchesEvent = (c.eventId && c.eventId === activeEvtId) ||
-        (c.evenement_id && c.evenement_id === activeEvtId) ||
-        (c.evenementId && c.evenementId === activeEvtId) ||
-        (activeTitle && p && (p === activeTitle || p.includes(activeTitle))) ||
-        p.includes('sacrifice') || p.includes('khoroko');
-      const isEvtType = t.includes('venement') || t.includes('vènement') || t.includes('personnalis');
-      return matchesEvent && (isEvtType || !!c.eventId || !!c.evenement_id || p.includes('sacrifice') || p.includes('khoroko'));
-    });
+    // Récupérer uniquement les versements rattachés à cet événement
+    const targetEvtObj = activeEvt || { id: activeEvtId, titre: eventTitle };
+    const eventCotisations = (data.cotisations || []).filter(c => matchesPrintEvent(c, targetEvtObj));
 
     const membersMap = {};
     (data.members || []).forEach(m => { membersMap[m.id] = m; });
@@ -1374,7 +1378,7 @@
   function printAllEventsRecapReport() {
     const data = getDbData();
     const curr = data.config?.currency || 'FCFA';
-    const allMembers = [...(data.members || [])].sort((a,b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
+    const allMembers = [...(data.members || [])].sort((a, b) => (a.fullName || "").localeCompare(b.fullName || "", "fr", { sensitivity: "base" }));
     const events = [...(data.evenements || [])];
 
     if (events.length === 0) {
@@ -1423,12 +1427,7 @@
             isMem = (m.fullName.trim().toLowerCase() === c.memberName.trim().toLowerCase());
           }
           if (!isMem) return false;
-          if (c.evenementId && c.evenementId === targetEvtId) return true;
-          if (c.eventId && c.eventId === targetEvtId) return true;
-          const isEvtType = c.type === 'Événement' || c.type === 'Evenement' || c.type === 'événement';
-          if (isEvtType && (!c.evenementId && !c.eventId || c.evenementId === targetEvtId || c.eventId === targetEvtId)) return true;
-          if (c.periode && (c.periode === evt.titre || c.periode.includes(evt.titre))) return true;
-          return false;
+          return matchesPrintEvent(c, evt);
         });
 
         const montantPaye = eventCotis.reduce((s, c) => s + Number(c.montant || 0), 0);

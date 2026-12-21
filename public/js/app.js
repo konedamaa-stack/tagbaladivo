@@ -3665,8 +3665,7 @@ function bindFormSubmissions() {
             const eventCots = (data.cotisations || []).filter(c => {
               const isMem = (c.memberId === memberId || c.member_id === memberId);
               if (!isMem) return false;
-              return (selectedEventId && (c.eventId === selectedEventId || c.evenementId === selectedEventId)) ||
-                (c.periode && activeEvtObj?.titre && c.periode.includes(activeEvtObj.titre));
+              return doesCotisationMatchEvent(c, activeEvtObj);
             });
             const sumPaid = eventCots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
             if (sumPaid >= unitEventObj) {
@@ -6798,6 +6797,35 @@ function deleteCurrentEvenementConfirm() {
   }
 }
 
+function doesCotisationMatchEvent(c, targetEvt) {
+  if (!c || !targetEvt) return false;
+  const targetId = targetEvt.id;
+  const cEvtId = c.eventId || c.evenementId || c.evenement_id || null;
+
+  // 1. Si le versement porte explicitement un ID d'événement, on vérifie la correspondance exacte
+  if (cEvtId) {
+    return cEvtId === targetId;
+  }
+
+  // 2. Sinon (anciens versements sans eventId), correspondance par titre / période
+  const t = (c.type || '').toLowerCase();
+  const p = (c.periode || '').toLowerCase().trim();
+  const activeTitle = (targetEvt.titre || '').toLowerCase().trim();
+  const isEvtType = t.includes('venement') || t.includes('vènement') || t.includes('personnalis');
+
+  if (activeTitle && p && (p === activeTitle || p.includes(activeTitle))) {
+    return isEvtType || p.includes('sacrifice') || p.includes('khoroko');
+  }
+
+  // Compatibilité historique uniquement pour l'événement fondateur de Khoroko
+  const isKhorokoTarget = targetId === 'evt-1793537365392' || activeTitle.includes('khoroko');
+  if (isKhorokoTarget && isEvtType && (p.includes('khoroko') || (p.includes('sacrifice') && !p.includes('divo')))) {
+    return true;
+  }
+
+  return false;
+}
+
 function renderCotisationsEventsTracking() {
   try {
     const data = TAGBA_DB.get();
@@ -6841,20 +6869,8 @@ function renderCotisationsEventsTracking() {
     if (badgeEl) badgeEl.textContent = `${formatMoney(unitEvent, currency)} / membre`;
     if (descEl) descEl.textContent = activeEvt.description || 'Chaque membre cotise individuellement ou via son chef de famille pour financer cet événement.';
 
-    // Trouver tous les versements pour cet événement spécifique
-    const eventCotisations = (data.cotisations || []).filter(c => {
-      const t = (c.type || '').toLowerCase();
-      const p = (c.periode || '').toLowerCase();
-      const activeTitle = (eventTitle || '').toLowerCase();
-
-      const matchesEvent = (c.eventId && c.eventId === activeEvt.id) ||
-        (c.evenement_id && c.evenement_id === activeEvt.id) ||
-        (activeTitle && p && (p === activeTitle || p.includes(activeTitle))) ||
-        p.includes('sacrifice') || p.includes('khoroko');
-
-      const isEvtType = t.includes('venement') || t.includes('vènement') || t.includes('personnalis');
-      return matchesEvent && (isEvtType || !!c.eventId || !!c.evenement_id || p.includes('sacrifice') || p.includes('khoroko'));
-    });
+    // Trouver uniquement les versements rattachés à cet événement spécifique (sans mélanger les autres événements)
+    const eventCotisations = (data.cotisations || []).filter(c => doesCotisationMatchEvent(c, activeEvt));
 
     const totalMembers = (data.members || []).length;
     const paidMemberIds = new Set(eventCotisations.map(c => c.memberId || c.member_id));
@@ -6865,15 +6881,21 @@ function renderCotisationsEventsTracking() {
     const resteRecouvrer = Math.max(0, totalAttendu - totalEncaiss);
     const percentPaid = totalMembers > 0 ? Math.round((paidCount / totalMembers) * 100) : 0;
 
-    // Décompte détaillé (4 000 FCFA vs 3 000 FCFA)
-    const count4000 = eventCotisations.filter(c => Number(c.montant) === 4000).length;
-    const count3000 = eventCotisations.filter(c => Number(c.montant) === 3000).length;
-    const detailParts = [];
-    if (count4000 > 0) detailParts.push(`${count4000} de 4 000`);
-    if (count3000 > 0) detailParts.push(`${count3000} de 3 000`);
-    const otherCount = eventCotisations.length - count4000 - count3000;
-    if (otherCount > 0) detailParts.push(`${otherCount} autre(s)`);
-    const detailStr = detailParts.length > 0 ? ` (${detailParts.join(' • ')})` : '';
+    // Décompte détaillé avec sous-total par montant (ex: 34 × 4 000 (136 000) • 3 × 3 000 (9 000))
+    const amountBuckets = {};
+    eventCotisations.forEach(c => {
+      const m = Number(c.montant || 0);
+      amountBuckets[m] = (amountBuckets[m] || 0) + 1;
+    });
+    const detailParts = Object.keys(amountBuckets)
+      .map(Number)
+      .sort((a, b) => b - a)
+      .map(amt => {
+        const cnt = amountBuckets[amt];
+        const sub = cnt * amt;
+        return `${cnt}×${amt.toLocaleString('fr-FR')} (${sub.toLocaleString('fr-FR')})`;
+      });
+    const detailStr = detailParts.length > 0 ? ` : ${detailParts.join(' • ')}` : '';
 
     // KPIs
     const kpiTotal = document.getElementById('kpiEventTotalEncaiss');
@@ -7036,8 +7058,7 @@ function quickPayMemberForEvent(memberId, eventId = null) {
   const eventCots = (data.cotisations || []).filter(c => {
     const isMem = (c.memberId === memberId || c.member_id === memberId);
     if (!isMem) return false;
-    return (c.eventId && c.eventId === activeEvt.id) ||
-      (c.periode && activeEvt.titre && c.periode.includes(activeEvt.titre));
+    return doesCotisationMatchEvent(c, activeEvt);
   });
   const sumPaid = eventCots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
   if (sumPaid >= unitEvent) {
@@ -7213,13 +7234,7 @@ function openModalEventCustomVerification() {
   }
 
   // Filtrer les cotisations de cet événement
-  const eventCotisations = (data.cotisations || []).filter(c => {
-    const t = (c.type || '').toLowerCase();
-    const isEvtType = t === 'événement' || t === 'evenement';
-    const isEvtId = c.eventId && activeEvt && (c.eventId === activeEvt.id);
-    const isEvtTitle = activeEvt && activeEvt.titre && c.periode && c.periode.includes(activeEvt.titre);
-    return isEvtId || (isEvtType && isEvtTitle) || (isEvtType && !c.eventId);
-  });
+  const eventCotisations = (data.cotisations || []).filter(c => doesCotisationMatchEvent(c, activeEvt));
 
   // Détecter les montants présents
   const counts = {};
@@ -7288,13 +7303,7 @@ function updateCustomVerificationPreview() {
   const amt1 = (inp1 && inp1.value && !isNaN(Number(inp1.value))) ? Number(inp1.value) : null;
   const amt2 = (inp2 && inp2.value && !isNaN(Number(inp2.value))) ? Number(inp2.value) : null;
 
-  const eventCotisations = (data.cotisations || []).filter(c => {
-    const t = (c.type || '').toLowerCase();
-    const isEvtType = t === 'événement' || t === 'evenement';
-    const isEvtId = c.eventId && activeEvt && (c.eventId === activeEvt.id);
-    const isEvtTitle = activeEvt && activeEvt.titre && c.periode && c.periode.includes(activeEvt.titre);
-    return isEvtId || (isEvtType && isEvtTitle) || (isEvtType && !c.eventId);
-  });
+  const eventCotisations = (data.cotisations || []).filter(c => doesCotisationMatchEvent(c, activeEvt));
 
   const list1 = amt1 !== null ? eventCotisations.filter(c => Number(c.montant) === amt1) : [];
   const list2 = amt2 !== null ? eventCotisations.filter(c => Number(c.montant) === amt2) : [];
@@ -7406,6 +7415,7 @@ if (typeof window !== 'undefined') {
   window.openEventAddCotisationModal = openEventAddCotisationModal;
   window.openEventBatchPayModal = openEventBatchPayModal;
   window.quickPayMemberForEvent = quickPayMemberForEvent;
+  window.doesCotisationMatchEvent = doesCotisationMatchEvent;
   window.renderCotisationsEventsTracking = renderCotisationsEventsTracking;
   window.populateEventSelects = populateEventSelects;
   window.onCotEventSelectChanged = onCotEventSelectChanged;
