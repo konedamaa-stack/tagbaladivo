@@ -6925,6 +6925,12 @@ function renderCotisationsEventsTracking() {
     const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
     const amountInput = document.getElementById('filterEventExactAmount');
     const exactAmountFilter = (amountInput && amountInput.value && !isNaN(Number(amountInput.value))) ? Number(amountInput.value) : null;
+    const btnPrintExact = document.getElementById('btnPrintEventExactAmount');
+    if (btnPrintExact) {
+      btnPrintExact.textContent = (exactAmountFilter && exactAmountFilter > 0)
+        ? `🖨️ Imprimer ${formatMoney(exactAmountFilter, currency)}`
+        : '🖨️ Imprimer ce Montant';
+    }
 
     let membersToDisplay = (data.members || []);
     if (filterStatus === 'LATE') {
@@ -7353,6 +7359,21 @@ function updateCustomVerificationPreview() {
   `;
 }
 
+function printSingleCustomVerificationAmount() {
+  const inp1 = document.getElementById('customVerifyAmount1');
+  const amt1 = (inp1 && inp1.value && !isNaN(Number(inp1.value)) && Number(inp1.value) > 0) ? Number(inp1.value) : null;
+  if (!amt1) {
+    if (typeof showToast === 'function') showToast('Veuillez saisir un montant valide dans Montant 1.', 'warning');
+    return;
+  }
+  closeModal('modalEventCustomVerification');
+  if (typeof window.printEventByExactAmount === 'function') {
+    window.printEventByExactAmount(amt1);
+  } else if (typeof printEventByExactAmount === 'function') {
+    printEventByExactAmount(amt1);
+  }
+}
+
 function generateCustomVerificationPDF() {
   const inp1 = document.getElementById('customVerifyAmount1');
   const inp2 = document.getElementById('customVerifyAmount2');
@@ -7402,6 +7423,7 @@ if (typeof window !== 'undefined') {
   window.selectDetectedVerificationAmount = selectDetectedVerificationAmount;
   window.updateCustomVerificationPreview = updateCustomVerificationPreview;
   window.generateCustomVerificationPDF = generateCustomVerificationPDF;
+  window.printSingleCustomVerificationAmount = printSingleCustomVerificationAmount;
   window.applyCustomVerificationFilterToTable = applyCustomVerificationFilterToTable;
   window.enableCustomCotisationAmount = enableCustomCotisationAmount;
   window.onCotMontantInput = onCotMontantInput;

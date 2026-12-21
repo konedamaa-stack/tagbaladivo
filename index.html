@@ -15,7 +15,7 @@
   <meta name="format-detection" content="telephone=no">
 
   <!-- Icons & Manifest -->
-  <link rel="stylesheet" href="css/style.css?v=20261221-v69">
+  <link rel="stylesheet" href="css/style.css?v=20261221-v70">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="icon.svg">
@@ -1209,7 +1209,10 @@
                     <option value="LATE">⚠️ En retard uniquement</option>
                     <option value="PAID">✅ À jour uniquement</option>
                   </select>
-                  <input type="number" class="form-control" id="filterEventExactAmount" placeholder="💰 Montant (ex: 4000)..." style="width: 170px; font-size: 12px; border-color: rgba(16, 185, 129, 0.4);" oninput="renderCotisationsEventsTracking()" title="Saisir un montant exact pour filtrer instantanément le tableau (ex: 4000 ou 3000)">
+                  <input type="number" class="form-control" id="filterEventExactAmount" placeholder="💰 Montant exact (ex: 4000)..." style="width: 175px; font-size: 12px; border-color: rgba(217, 119, 6, 0.5);" oninput="renderCotisationsEventsTracking()" onkeydown="if (event.key === 'Enter') { event.preventDefault(); printEventByExactAmount(); }" title="Saisir un montant exact pour filtrer et imprimer uniquement ce montant (ex: 4000, 3000, 2000)">
+                  <button type="button" class="btn btn-sm btn-gold" id="btnPrintEventExactAmount" onclick="printEventByExactAmount()" title="Imprimer la liste nominative uniquement pour le montant précisé" style="font-weight: 700; cursor: pointer; white-space: nowrap;">
+                    🖨️ Imprimer ce Montant
+                  </button>
                   <input type="text" class="form-control" id="filterEventMemberSearch" placeholder="🔍 Filtrer un membre..." style="width: 190px; font-size: 12px;" oninput="renderCotisationsEventsTracking()">
                 </div>
               </div>
@@ -3238,12 +3241,15 @@
 
       <div class="modal-footer" style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
         <button type="button" class="btn btn-secondary" onclick="closeModal('modalEventCustomVerification')">Fermer</button>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="btn btn-outline-success" onclick="applyCustomVerificationFilterToTable()" style="border: 1px solid var(--emerald-500); color: var(--emerald-400);">
             👁️ Afficher dans le Tableau
           </button>
+          <button type="button" class="btn btn-primary" onclick="printSingleCustomVerificationAmount()" style="font-weight: 700;" title="Imprimer uniquement la liste du Montant 1 précisé">
+            🖨️ Imprimer Montant 1 Seul
+          </button>
           <button type="button" class="btn btn-gold" onclick="generateCustomVerificationPDF()" style="font-weight: 700;">
-            🖨️ Générer le PDF Officiel
+            🖨️ Générer le PDF Complet
           </button>
         </div>
       </div>
@@ -3258,10 +3264,10 @@
 
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/data.js?v=20261221-v69"></script>
-  <script src="js/supabase.js?v=20261221-v69"></script>
-  <script src="js/app.js?v=20261221-v69"></script>
-  <script src="js/print.js?v=20261221-v69"></script>
+  <script src="js/data.js?v=20261221-v70"></script>
+  <script src="js/supabase.js?v=20261221-v70"></script>
+  <script src="js/app.js?v=20261221-v70"></script>
+  <script src="js/print.js?v=20261221-v70"></script>
 
   <!-- Enregistrement Service Worker & Mode Hors-Ligne Automatique -->
   <script>
@@ -3269,7 +3275,7 @@
       if (window.caches) {
         caches.keys().then((keys) => {
           keys.forEach((k) => {
-            if (k !== 'tagba-pwa-v69') caches.delete(k);
+            if (k !== 'tagba-pwa-v70') caches.delete(k);
           });
         });
       }
@@ -3281,9 +3287,9 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js?v=20261221-v69')
+        navigator.serviceWorker.register('sw.js?v=20261221-v70')
           .then((reg) => {
-            console.log('✅ ServiceWorker actif (Mode Hors-Ligne v69) :', reg.scope);
+            console.log('✅ ServiceWorker actif (Mode Hors-Ligne v70) :', reg.scope);
             if (reg.update) reg.update();
           })
           .catch((err) => console.warn('⚠️ Enregistrement ServiceWorker :', err));

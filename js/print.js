@@ -960,7 +960,8 @@
         montantPaye,
         isPaye,
         reste,
-        recuRef
+        recuRef,
+        rawCotis: eventCotis
       };
     });
 
@@ -974,11 +975,23 @@
     }
     const isRetardOnly = effectiveMode === 'retard' || effectiveMode === 'late';
     const isAjourOnly = effectiveMode === 'ajour' || effectiveMode === 'paid';
-    const targetMembers = isRetardOnly
+    let targetMembers = isRetardOnly
       ? evaluatedMembers.filter(item => !item.isPaye)
       : isAjourOnly
         ? evaluatedMembers.filter(item => item.isPaye)
         : evaluatedMembers;
+
+    // Respecter aussi le champ "Montant exact" s'il est saisi sur la page
+    const exactAmtInput = document.getElementById('filterEventExactAmount');
+    const exactAmtFilter = (exactAmtInput && exactAmtInput.value && !isNaN(Number(exactAmtInput.value)) && Number(exactAmtInput.value) > 0)
+      ? Number(exactAmtInput.value)
+      : null;
+    if (exactAmtFilter !== null) {
+      targetMembers = targetMembers.filter(item =>
+        item.montantPaye === exactAmtFilter ||
+        item.rawCotis.some(c => Number(c.montant || 0) === exactAmtFilter)
+      );
+    }
 
     // Tri alphabétique systématique par nom du membre
     targetMembers.sort((a, b) => (a.member?.fullName || '').localeCompare(b.member?.fullName || '', 'fr', { sensitivity: 'base' }));
@@ -1026,16 +1039,20 @@
     const evtMonth = getEvtMonth(activeEvt);
 
     const objectifTotal = members.length * unitPrice;
-    const docTitle = isRetardOnly
-      ? `État des Non À Jour (Retards) : ${activeEvt.titre}`
-      : isAjourOnly
-        ? `Liste des Membres À Jour : ${activeEvt.titre}`
-        : `État des Cotisations : ${activeEvt.titre}`;
-    const docSubtitle = isRetardOnly
-      ? `Liste nominative officielle des membres non à jour pour l'échéance de ${evtMonth} (Date limite : ${formatDate(activeEvt.dateLimite)})`
-      : isAjourOnly
-        ? `Liste nominative officielle des membres ayant intégralement réglé leur cotisation (${evtMonth})`
-        : (activeEvt.description || `Suivi nominatif du recouvrement - Échéance de ${evtMonth}`);
+    const docTitle = exactAmtFilter !== null
+      ? `Liste des Cotisants à ${formatMoney(exactAmtFilter, curr)} : ${activeEvt.titre}`
+      : isRetardOnly
+        ? `État des Non À Jour (Retards) : ${activeEvt.titre}`
+        : isAjourOnly
+          ? `Liste des Membres À Jour : ${activeEvt.titre}`
+          : `État des Cotisations : ${activeEvt.titre}`;
+    const docSubtitle = exactAmtFilter !== null
+      ? `Filtrage exact sur le montant de ${formatMoney(exactAmtFilter, curr)} (${targetMembers.length} membre(s)) • Échéance de ${evtMonth}`
+      : isRetardOnly
+        ? `Liste nominative officielle des membres non à jour pour l'échéance de ${evtMonth} (Date limite : ${formatDate(activeEvt.dateLimite)})`
+        : isAjourOnly
+          ? `Liste nominative officielle des membres ayant intégralement réglé leur cotisation (${evtMonth})`
+          : (activeEvt.description || `Suivi nominatif du recouvrement - Échéance de ${evtMonth}`);
 
     const meta = isRetardOnly ? [
       { label: 'Événement', value: activeEvt.titre },
@@ -1106,6 +1123,146 @@
       : `TAGBA_Cotisations_${evtMonth.replace(/[^a-zA-Z0-9]/g, '_')}_${activeEvt.titre.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
     executeTagbaPrint(html, pdfTitle);
+  }
+
+  // ============================================================
+  // 6.b. IMPRESSION CIBLÉE PAR MONTANT PRÉCISÉ (EX: 4000, 3000, 2000, 7500...)
+  // ============================================================
+  function printEventByExactAmount(exactAmount = null) {
+    const data = getDbData();
+    const curr = data.config?.currency || 'FCFA';
+
+    let targetAmt = (exactAmount !== null && exactAmount !== '' && !isNaN(Number(exactAmount)))
+      ? Number(exactAmount)
+      : null;
+
+    if (targetAmt === null) {
+      const inp = document.getElementById('filterEventExactAmount');
+      if (inp && inp.value && !isNaN(Number(inp.value))) {
+        targetAmt = Number(inp.value);
+      }
+    }
+
+    if (targetAmt === null || targetAmt <= 0) {
+      if (typeof window.openModalEventCustomVerification === 'function') {
+        window.openModalEventCustomVerification();
+      } else {
+        alert('Veuillez saisir un montant exact à imprimer (ex: 4000, 3000, 2000).');
+      }
+      return;
+    }
+
+    let activeEvt = (typeof TAGBA_DB !== 'undefined' && typeof TAGBA_DB.getActiveEvenement === 'function')
+      ? TAGBA_DB.getActiveEvenement()
+      : null;
+    if (!activeEvt && Array.isArray(data.evenements) && data.evenements.length > 0) {
+      activeEvt = data.evenements[0];
+    }
+    if (!activeEvt) {
+      activeEvt = {
+        id: 'evt-1793537365392',
+        titre: data.config?.evenementActuel || 'Événement Spécial',
+        montant: Number(data.config?.cotisationEvenement || 4000)
+      };
+    }
+
+    const eventCotisations = (data.cotisations || []).filter(c => matchesPrintEvent(c, activeEvt));
+    const members = [...(data.members || [])];
+    const families = data.families || [];
+
+    const matchedMembers = [];
+    members.forEach(m => {
+      const cotsForMem = eventCotisations.filter(c => {
+        const cMemId = c.memberId || c.member_id;
+        if (cMemId) return cMemId === m.id;
+        if (c.matricule && m.matricule) return c.matricule === m.matricule;
+        if (m.fullName && c.memberName) return m.fullName.trim().toLowerCase() === c.memberName.trim().toLowerCase();
+        return false;
+      });
+      const totalPaid = cotsForMem.reduce((s, c) => s + Number(c.montant || 0), 0);
+      const hasExactSingle = cotsForMem.some(c => Number(c.montant || 0) === targetAmt);
+
+      if (totalPaid === targetAmt || hasExactSingle) {
+        const fam = families.find(f => f.id === m.familyId);
+        const lastCot = cotsForMem[0] || {};
+        matchedMembers.push({
+          member: m,
+          family: fam ? fam.name : 'Famille TAGBA',
+          montant: totalPaid,
+          recuRef: cotsForMem.map(c => c.recuNum || c.recu_num).filter(Boolean).join(', ') || '-',
+          datePaiement: lastCot.datePaiement || lastCot.date_paiement || '-',
+          modePaiement: lastCot.modePaiement || lastCot.mode_paiement || 'Wave'
+        });
+      }
+    });
+
+    // Tri alphabétique A-Z
+    matchedMembers.sort((a, b) => (a.member.fullName || '').localeCompare(b.member.fullName || '', 'fr', { sensitivity: 'base' }));
+
+    const totalSelection = matchedMembers.reduce((s, item) => s + item.montant, 0);
+
+    const meta = [
+      { label: 'Événement', value: activeEvt.titre },
+      { label: 'Montant Précisé', value: formatMoney(targetAmt, curr) },
+      { label: 'Membres Concernés', value: `${matchedMembers.length} membre(s)` },
+      { label: 'Total Encaissé (Sélection)', value: formatMoney(totalSelection, curr) },
+      { label: 'Date d\'Édition', value: new Date().toLocaleDateString('fr-FR') }
+    ];
+
+    const header = getOfficialPrintHeader(
+      `Liste Officielle par Montant Précisé (${formatMoney(targetAmt, curr)})`,
+      `Événement : ${activeEvt.titre} • Tri Alphabétique A-Z`,
+      meta
+    );
+
+    const rowsHtml = matchedMembers.map((item, idx) => `
+      <tr>
+        <td style="text-align: center; font-weight: 600;">${idx + 1}</td>
+        <td style="text-align: center; font-weight: 700; color: #047857;">${item.member.matricule || '-'}</td>
+        <td style="font-weight: 600;">
+          ${item.member.fullName}
+          ${item.member.phone ? `<br><small style="color: #64748b;">📞 ${item.member.phone}${item.member.phone2 ? ' / ' + item.member.phone2 : ''}</small>` : ''}
+        </td>
+        <td>${item.family}</td>
+        <td style="text-align: center; font-family: monospace; font-size: 11px;">${item.recuRef}</td>
+        <td style="text-align: center; font-size: 11px;">${formatDate(item.datePaiement)}</td>
+        <td style="text-align: center;"><span class="print-badge print-badge-success">${item.modePaiement}</span></td>
+        <td style="text-align: right; font-weight: 800; color: #047857;">${formatMoney(item.montant, curr)}</td>
+      </tr>
+    `).join('');
+
+    const html = `
+      ${printDocStyle}
+      <div class="tagba-print-container">
+        ${header}
+        <table class="tagba-print-table">
+          <thead>
+            <tr>
+              <th style="width: 35px; text-align: center;">N°</th>
+              <th style="text-align: center; width: 85px;">Matricule</th>
+              <th>Nom & Prénoms / Contact</th>
+              <th>Foyer / Famille</th>
+              <th style="text-align: center; width: 105px;">Réf. Reçu</th>
+              <th style="text-align: center; width: 85px;">Date</th>
+              <th style="text-align: center; width: 70px;">Mode</th>
+              <th style="text-align: right; width: 105px;">Montant Versé</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="8" style="text-align: center; padding: 20px; color: #64748b;">Aucun membre n'a effectué de versement de ${formatMoney(targetAmt, curr)} pour cet événement.</td></tr>`}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="7" style="text-align: right; font-weight: 700;">TOTAL (${matchedMembers.length} membre(s) à ${formatMoney(targetAmt, curr)}) :</td>
+              <td style="text-align: right; font-weight: 800; color: #047857; font-size: 13px;">${formatMoney(totalSelection, curr)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        ${getOfficialPrintSignatures()}
+      </div>
+    `;
+
+    executeTagbaPrint(html, `TAGBA_Montant_${targetAmt}_${activeEvt.titre.replace(/[^a-zA-Z0-9]/g, '_')}`);
   }
 
   // ============================================================
@@ -2506,6 +2663,7 @@
   window.printMonthlyCotisationsReport = printMonthlyCotisationsReport;
   window.printReceiptsJournal = printReceiptsJournal;
   window.printEventCotisationsReport = printEventCotisationsReport;
+  window.printEventByExactAmount = printEventByExactAmount;
   window.printEventVerificationReport = printEventVerificationReport;
   window.printAllEventsRecapReport = printAllEventsRecapReport;
   window.printCeremoniesReport = printCeremoniesReport;
