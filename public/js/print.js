@@ -916,7 +916,10 @@
       };
     }
 
-    const unitPrice = Number(activeEvt.montant || 5000);
+    const isFreeEvt = (typeof window.isFreeAmountEvent === 'function')
+      ? window.isFreeAmountEvent(activeEvt)
+      : (activeEvt.montantLibre === true || Number(activeEvt.montant || 0) <= 0);
+    const unitPrice = isFreeEvt ? 0 : Number(activeEvt.montant || 5000);
     const targetEvtId = activeEvt.id;
 
     let countPayes = 0;
@@ -943,8 +946,8 @@
       });
 
       const montantPaye = eventCotis.reduce((s, c) => s + Number(c.montant || 0), 0);
-      const isPaye = montantPaye >= unitPrice;
-      const reste = Math.max(0, unitPrice - montantPaye);
+      const isPaye = isFreeEvt ? (montantPaye > 0) : (montantPaye >= unitPrice);
+      const reste = isFreeEvt ? 0 : Math.max(0, unitPrice - montantPaye);
       const recuRef = eventCotis.map(c => c.recuNum).filter(Boolean).join(', ');
 
       if (isPaye) {
@@ -1002,11 +1005,15 @@
     const rowsHtml = targetMembers.map((item, idx) => {
       const m = item.member;
       const fam = item.fam;
-      const statutBadge = item.isPaye
-        ? '<span class="print-badge print-badge-success">✅ Payé</span>'
-        : (item.montantPaye > 0)
-          ? `<span class="print-badge print-badge-warning">⏳ Partiel (${formatMoney(item.montantPaye, curr)})</span>`
-          : '<span class="print-badge print-badge-danger">❌ Non Payé</span>';
+      const statutBadge = isFreeEvt
+        ? (item.isPaye
+          ? '<span class="print-badge print-badge-success">✅ Donné (Libre)</span>'
+          : '<span class="print-badge print-badge-info">🎁 Libre (En attente)</span>')
+        : (item.isPaye
+          ? '<span class="print-badge print-badge-success">✅ Payé</span>'
+          : (item.montantPaye > 0)
+            ? `<span class="print-badge print-badge-warning">⏳ Partiel (${formatMoney(item.montantPaye, curr)})</span>`
+            : '<span class="print-badge print-badge-danger">❌ Non Payé</span>');
 
       return `
         <tr>
@@ -1017,10 +1024,10 @@
             ${m.phone ? `<br><small style="color: #64748b;">📞 ${m.phone}${m.phone2 ? ' / ' + m.phone2 : ''}</small>` : ''}
           </td>
           <td>${fam ? fam.name : 'N/A'}</td>
-          <td style="text-align: right;">${formatMoney(unitPrice, curr)}</td>
+          <td style="text-align: right;">${isFreeEvt ? '🎁 Libre' : formatMoney(unitPrice, curr)}</td>
           <td style="text-align: right; font-weight: 700; color: ${item.isPaye ? '#047857' : '#b45309'};">${formatMoney(item.montantPaye, curr)}</td>
           <td style="text-align: right; font-weight: 800; color: ${item.reste > 0 ? '#b91c1c' : '#047857'};">
-            ${item.reste > 0 ? `-${formatMoney(item.reste, curr)}` : '0 FCFA'}
+            ${isFreeEvt ? '-' : (item.reste > 0 ? `-${formatMoney(item.reste, curr)}` : '0 FCFA')}
           </td>
           <td style="text-align: center;">${statutBadge}</td>
           <td style="font-size: 10px; text-align: center;">${item.recuRef || '-'}</td>
@@ -1038,23 +1045,31 @@
     }
     const evtMonth = getEvtMonth(activeEvt);
 
-    const objectifTotal = members.length * unitPrice;
+    const objectifTotal = isFreeEvt ? 0 : members.length * unitPrice;
     const docTitle = exactAmtFilter !== null
       ? `Liste des Cotisants à ${formatMoney(exactAmtFilter, curr)} : ${activeEvt.titre}`
       : isRetardOnly
-        ? `État des Non À Jour (Retards) : ${activeEvt.titre}`
+        ? (isFreeEvt ? `Membres N'ayant Pas Encore Participé : ${activeEvt.titre}` : `État des Non À Jour (Retards) : ${activeEvt.titre}`)
         : isAjourOnly
-          ? `Liste des Membres À Jour : ${activeEvt.titre}`
+          ? (isFreeEvt ? `Liste des Participants (Montant Libre) : ${activeEvt.titre}` : `Liste des Membres À Jour : ${activeEvt.titre}`)
           : `État des Cotisations : ${activeEvt.titre}`;
     const docSubtitle = exactAmtFilter !== null
       ? `Filtrage exact sur le montant de ${formatMoney(exactAmtFilter, curr)} (${targetMembers.length} membre(s)) • Échéance de ${evtMonth}`
-      : isRetardOnly
-        ? `Liste nominative officielle des membres non à jour pour l'échéance de ${evtMonth} (Date limite : ${formatDate(activeEvt.dateLimite)})`
-        : isAjourOnly
-          ? `Liste nominative officielle des membres ayant intégralement réglé leur cotisation (${evtMonth})`
-          : (activeEvt.description || `Suivi nominatif du recouvrement - Échéance de ${evtMonth}`);
+      : isFreeEvt
+        ? `Participation libre sans montant obligatoire (chacun donne ce qu'il veut) • Échéance de ${evtMonth}`
+        : (isRetardOnly
+          ? `Liste nominative officielle des membres non à jour pour l'échéance de ${evtMonth} (Date limite : ${formatDate(activeEvt.dateLimite)})`
+          : isAjourOnly
+            ? `Liste nominative officielle des membres ayant intégralement réglé leur cotisation (${evtMonth})`
+            : (activeEvt.description || `Suivi nominatif du recouvrement - Échéance de ${evtMonth}`));
 
-    const meta = isRetardOnly ? [
+    const meta = isFreeEvt ? [
+      { label: 'Événement', value: activeEvt.titre },
+      { label: 'Mois d\'Échéance', value: `📅 ${evtMonth}` },
+      { label: 'Mode', value: '🎁 Participation Libre (sans montant obligatoire)' },
+      { label: 'Participants', value: `${countPayes} sur ${members.length} adhérent(s)` },
+      { label: 'Total Encaissé Sélection', value: formatMoney(totalVerseSelection, curr) }
+    ] : (isRetardOnly ? [
       { label: 'Événement', value: activeEvt.titre },
       { label: 'Mois d\'Échéance', value: `📅 ${evtMonth}` },
       { label: 'Date Limite', value: formatDate(activeEvt.dateLimite) },
@@ -1075,7 +1090,7 @@
       { label: 'Montant Fixé', value: `${formatMoney(unitPrice, curr)} / membre` },
       { label: 'Date Limite', value: formatDate(activeEvt.dateLimite) },
       { label: 'Progression', value: `${countPayes} payés sur ${members.length} (${formatMoney(totalEncaise, curr)} / ${formatMoney(objectifTotal, curr)})` }
-    ];
+    ]);
 
     const header = getOfficialPrintHeader(docTitle, docSubtitle, meta);
 
@@ -1102,14 +1117,14 @@
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="4" style="text-align: right; font-weight: 700;">TOTAL ${isRetardOnly ? 'RETARDS DE LA SÉLECTION' : isAjourOnly ? 'MEMBRES À JOUR' : 'GÉNÉRAL'} :</td>
-              <td style="text-align: right; font-weight: 800; color: #0f172a;">${formatMoney((isRetardOnly || isAjourOnly) ? targetMembers.length * unitPrice : objectifTotal, curr)}</td>
+              <td colspan="4" style="text-align: right; font-weight: 700;">TOTAL ${isFreeEvt ? 'PARTICIPATION LIBRE' : (isRetardOnly ? 'RETARDS DE LA SÉLECTION' : isAjourOnly ? 'MEMBRES À JOUR' : 'GÉNÉRAL')} :</td>
+              <td style="text-align: right; font-weight: 800; color: #0f172a;">${isFreeEvt ? '🎁 Libre' : formatMoney((isRetardOnly || isAjourOnly) ? targetMembers.length * unitPrice : objectifTotal, curr)}</td>
               <td style="text-align: right; font-weight: 800; color: #047857;">${formatMoney(totalVerseSelection, curr)}</td>
               <td style="text-align: right; font-weight: 800; color: ${totalResteSelection > 0 ? '#b91c1c' : '#047857'};">
-                ${totalResteSelection > 0 ? `-${formatMoney(totalResteSelection, curr)}` : '0 FCFA'}
+                ${isFreeEvt ? '-' : (totalResteSelection > 0 ? `-${formatMoney(totalResteSelection, curr)}` : '0 FCFA')}
               </td>
-              <td colspan="2" style="text-align: center; font-weight: 700; color: ${isAjourOnly ? '#047857' : '#b45309'};">
-                ${isRetardOnly ? `${targetMembers.length} membre(s) à relancer` : isAjourOnly ? `${targetMembers.length} membre(s) à jour` : `Reste : ${formatMoney(Math.max(0, objectifTotal - totalEncaise), curr)}`}
+              <td colspan="2" style="text-align: center; font-weight: 700; color: ${isAjourOnly || isFreeEvt ? '#047857' : '#b45309'};">
+                ${isFreeEvt ? `${targetMembers.length} membre(s)` : (isRetardOnly ? `${targetMembers.length} membre(s) à relancer` : isAjourOnly ? `${targetMembers.length} membre(s) à jour` : `Reste : ${formatMoney(Math.max(0, objectifTotal - totalEncaise), curr)}`)}
               </td>
             </tr>
           </tfoot>
@@ -1562,7 +1577,10 @@
 
     const summaryByEvent = events.map(evt => {
       const targetEvtId = evt.id;
-      const unitPrice = Number(evt.montant || 0);
+      const isFreeEvt = (typeof window.isFreeAmountEvent === 'function')
+        ? window.isFreeAmountEvent(evt)
+        : (evt.montantLibre === true || Number(evt.montant || 0) <= 0);
+      const unitPrice = isFreeEvt ? 0 : Number(evt.montant || 0);
       const moisNom = getEvtMonth(evt);
 
       let countPayes = 0;
@@ -1588,10 +1606,13 @@
         });
 
         const montantPaye = eventCotis.reduce((s, c) => s + Number(c.montant || 0), 0);
-        const reste = Math.max(0, unitPrice - montantPaye);
+        const reste = isFreeEvt ? 0 : Math.max(0, unitPrice - montantPaye);
         totalEncaise += montantPaye;
 
-        if (montantPaye >= unitPrice) {
+        if (isFreeEvt) {
+          if (montantPaye > 0) countPayes++;
+          else countNonPayes++;
+        } else if (montantPaye >= unitPrice) {
           countPayes++;
         } else {
           if (montantPaye > 0) countPartiels++;
@@ -1610,10 +1631,12 @@
       // Tri alphabétique systématique des membres en retard
       lateMembers.sort((a, b) => (a.member?.fullName || '').localeCompare(b.member?.fullName || '', 'fr', { sensitivity: 'base' }));
 
-      const totalAttendu = allMembers.length * unitPrice;
-      const totalReste = Math.max(0, totalAttendu - totalEncaise);
-      const countRetards = countPartiels + countNonPayes;
-      const taux = totalAttendu > 0 ? Math.round((totalEncaise / totalAttendu) * 100) : 0;
+      const totalAttendu = isFreeEvt ? 0 : allMembers.length * unitPrice;
+      const totalReste = isFreeEvt ? 0 : Math.max(0, totalAttendu - totalEncaise);
+      const countRetards = isFreeEvt ? 0 : (countPartiels + countNonPayes);
+      const taux = isFreeEvt
+        ? (allMembers.length > 0 ? Math.round((countPayes / allMembers.length) * 100) : 0)
+        : (totalAttendu > 0 ? Math.round((totalEncaise / totalAttendu) * 100) : 0);
 
       grandTotalAttendu += totalAttendu;
       grandTotalEncaise += totalEncaise;
@@ -1622,6 +1645,7 @@
 
       return {
         evt,
+        isFreeEvt,
         moisNom,
         unitPrice,
         countPayes,
@@ -1660,15 +1684,15 @@
           ${item.evt.description ? `<br><small style="color: #64748b;">${item.evt.description}</small>` : ''}
         </td>
         <td style="text-align: center; font-size: 11px;">${formatDate(item.evt.dateLimite)}</td>
-        <td style="text-align: right; font-weight: 600;">${formatMoney(item.unitPrice, curr)}</td>
+        <td style="text-align: right; font-weight: 600;">${item.isFreeEvt ? '🎁 Libre' : formatMoney(item.unitPrice, curr)}</td>
         <td style="text-align: center; font-weight: 700; color: #047857;">${item.countPayes} / ${allMembers.length}</td>
         <td style="text-align: center; font-weight: 700; color: ${item.countRetards > 0 ? '#b91c1c' : '#047857'};">
-          ${item.countRetards > 0 ? `⚠️ ${item.countRetards}` : '✅ 0'}
+          ${item.isFreeEvt ? '🎁 Libre' : (item.countRetards > 0 ? `⚠️ ${item.countRetards}` : '✅ 0')}
         </td>
-        <td style="text-align: right; font-weight: 600;">${formatMoney(item.totalAttendu, curr)}</td>
+        <td style="text-align: right; font-weight: 600;">${item.isFreeEvt ? 'Libre' : formatMoney(item.totalAttendu, curr)}</td>
         <td style="text-align: right; font-weight: 700; color: #047857;">${formatMoney(item.totalEncaise, curr)}</td>
         <td style="text-align: right; font-weight: 800; color: ${item.totalReste > 0 ? '#b91c1c' : '#047857'};">
-          ${item.totalReste > 0 ? `-${formatMoney(item.totalReste, curr)}` : '0 FCFA'}
+          ${item.isFreeEvt ? '-' : (item.totalReste > 0 ? `-${formatMoney(item.totalReste, curr)}` : '0 FCFA')}
         </td>
         <td style="text-align: center; font-weight: 700; color: ${item.taux >= 80 ? '#047857' : item.taux >= 50 ? '#b45309' : '#b91c1c'};">${item.taux}%</td>
       </tr>
@@ -1677,6 +1701,21 @@
     // Section 2 : Relevé nominatif détaillé des membres en retard par événement
     let detailRetardsHtml = '';
     summaryByEvent.forEach(item => {
+      if (item.isFreeEvt) {
+        detailRetardsHtml += `
+          <div style="margin-top: 18px; page-break-inside: avoid;">
+            <div style="display: flex; justify-content: space-between; align-items: center; background: #ecfdf5; border-left: 4px solid #10b981; padding: 8px 12px; border-radius: 4px;">
+              <div style="font-weight: 800; color: #065f46; font-size: 13px;">
+                🎁 ${item.evt.titre} — Mois de ${item.moisNom} (Participation Libre)
+              </div>
+              <div style="font-size: 12px; color: #047857; font-weight: 700;">
+                ${item.countPayes} participant(s) • Total encaissé : ${formatMoney(item.totalEncaise, curr)} (Aucun retard imposé)
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
       detailRetardsHtml += `
         <div style="margin-top: 24px; page-break-inside: avoid;">
           <div style="display: flex; justify-content: space-between; align-items: center; background: #fef2f2; border-left: 4px solid #ef4444; padding: 8px 12px; margin-bottom: 8px; border-radius: 4px;">

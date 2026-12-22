@@ -3052,15 +3052,8 @@ function openModal(modalId) {
     } else if (modalId === 'modalAddContributionVolontaire') {
       initModalAddContribution();
     } else if (modalId === 'modalCreateEvenement') {
-      const form = document.getElementById('formCreateEvenement');
-      if (form) form.reset();
-      const inputMontant = document.getElementById('createEvtMontant');
-      if (inputMontant) inputMontant.value = 5000;
-      const inputDate = document.getElementById('createEvtDate');
-      if (inputDate) {
-        const d = new Date();
-        d.setDate(d.getDate() + 15);
-        inputDate.value = d.toISOString().split('T')[0];
+      if (typeof openModalCreateEvenement === 'function') {
+        openModalCreateEvenement();
       }
     } else if (modalId === 'modalEditEvenement') {
       if (typeof openModalEditEvenement === 'function') {
@@ -3557,13 +3550,33 @@ function bindFormSubmissions() {
 
           const cfg = data.config || {};
           const isEventMode = cotType === 'Événement';
-          const unitMonthly = isEventMode ? Number(cfg.cotisationEvenement || 5000) : Number(cfg.cotisationMensuelle || 500);
+          const selectedEventIdGroup = isEventMode ? (document.getElementById('cotEventSelect')?.value || cfg.activeEventId || null) : null;
+          const activeEvtGroup = isEventMode
+            ? ((data.evenements || []).find(e => e.id === selectedEventIdGroup) || TAGBA_DB.getActiveEvenement())
+            : null;
+          const isFreeEvtGroup = isEventMode && typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvtGroup);
+          const unitMonthly = isEventMode
+            ? (isFreeEvtGroup ? 0 : Number(activeEvtGroup?.montant ?? cfg.cotisationEvenement ?? 5000))
+            : Number(cfg.cotisationMensuelle || 500);
           let grandTotal = 0;
           let totalMonths = 0;
           const groupBatchRef = 'GRP-' + Date.now().toString().slice(-6);
           const groupMembersInfo = [];
 
-          checkedRows.forEach(row => {
+          const validCheckedRows = isEventMode
+            ? checkedRows.filter(row => {
+                const amtInput = row.querySelector('.plage-member-event-amount');
+                const val = amtInput ? Number(amtInput.value || 0) : unitMonthly;
+                return val > 0;
+              })
+            : checkedRows;
+
+          if (validCheckedRows.length === 0) {
+            showToast('Veuillez saisir un montant supérieur à 0 pour au moins un membre prêt', 'warning');
+            return;
+          }
+
+          validCheckedRows.forEach(row => {
             const targetMemId = row.getAttribute('data-member-id');
             const targetMem = data.members.find(m => m.id === targetMemId);
             let lineMontant = 0;
@@ -3622,7 +3635,7 @@ function bindFormSubmissions() {
           });
 
           const unreadyMsg = unreadyMembers.length > 0 ? ` (${unreadyMembers.length} membre(s) non prêt(s) différé(s))` : '';
-          showToast(`✅ Versement groupé de ${formatMoney(grandTotal, data.config.currency)} validé pour ${checkedRows.length} membres${unreadyMsg} !`);
+          showToast(`✅ Versement groupé de ${formatMoney(grandTotal, data.config.currency)} validé pour ${validCheckedRows.length} membres${unreadyMsg} !`);
           closeModal('modalAddCotisation');
           currentGroupExtraMembers = [];
           formAddCot.reset();
@@ -3661,16 +3674,19 @@ function bindFormSubmissions() {
 
           if (finalCotType === 'Événement') {
             const activeEvtObj = (data.evenements || []).find(e => e.id === selectedEventId) || TAGBA_DB.getActiveEvenement();
-            const unitEventObj = Number(activeEvtObj?.montant || data.config?.cotisationEvenement || 4000);
-            const eventCots = (data.cotisations || []).filter(c => {
-              const isMem = (c.memberId === memberId || c.member_id === memberId);
-              if (!isMem) return false;
-              return doesCotisationMatchEvent(c, activeEvtObj);
-            });
-            const sumPaid = eventCots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
-            if (sumPaid >= unitEventObj) {
-              showToast(`⚠️ Ce membre a déjà réglé l'intégralité de sa cotisation pour cet événement (${formatMoney(sumPaid, data.config?.currency || 'FCFA')}). Chaque personne ne doit payer qu'une seule fois.`, 'warning');
-              return;
+            const isFreeEvt = typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvtObj);
+            if (!isFreeEvt) {
+              const unitEventObj = Number(activeEvtObj?.montant || data.config?.cotisationEvenement || 4000);
+              const eventCots = (data.cotisations || []).filter(c => {
+                const isMem = (c.memberId === memberId || c.member_id === memberId);
+                if (!isMem) return false;
+                return doesCotisationMatchEvent(c, activeEvtObj);
+              });
+              const sumPaid = eventCots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
+              if (sumPaid >= unitEventObj) {
+                showToast(`⚠️ Ce membre a déjà réglé l'intégralité de sa cotisation pour cet événement (${formatMoney(sumPaid, data.config?.currency || 'FCFA')}). Chaque personne ne doit payer qu'une seule fois.`, 'warning');
+                return;
+              }
             }
           }
           const newCot = {
@@ -3881,14 +3897,18 @@ function bindFormSubmissions() {
     });
   }
 
-  // 8. Créer un Événement & Fixer la Cotisation
+  // 8. Créer un Événement & Fixer la Cotisation (ou Participation Libre)
   const formCreateEvt = document.getElementById('formCreateEvenement');
   if (formCreateEvt) {
     formCreateEvt.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!assertPermission('evenements', 'la création d’un événement')) return;
       const titre = document.getElementById('createEvtTitre').value.trim();
-      const montant = Number(document.getElementById('createEvtMontant').value) || 5000;
+      const isFree = Boolean(document.getElementById('createEvtMontantLibre')?.checked);
+      const rawVal = document.getElementById('createEvtMontant').value;
+      const parsedVal = (rawVal === '' || rawVal === null) ? 0 : Math.max(0, Number(rawVal) || 0);
+      const montantLibre = isFree || parsedVal <= 0;
+      const montant = montantLibre ? 0 : parsedVal;
       const dateLimite = document.getElementById('createEvtDate').value;
       const statut = document.getElementById('createEvtStatut').value;
       const description = document.getElementById('createEvtDesc').value.trim();
@@ -3896,12 +3916,14 @@ function bindFormSubmissions() {
       const newEvt = TAGBA_DB.addEvenement({
         titre,
         montant,
+        montantLibre,
         dateLimite,
         statut,
         description
       });
 
-      showToast(`🎯 Événement "${titre}" créé ! Montant : ${new Intl.NumberFormat('fr-FR').format(montant)} FCFA / membre`, 'success');
+      const msgAmt = montantLibre ? '🎁 Participation Libre (pas de montant obligatoire)' : `Montant : ${new Intl.NumberFormat('fr-FR').format(montant)} FCFA / membre`;
+      showToast(`🎯 Événement "${titre}" créé ! ${msgAmt}`, 'success');
       closeModal('modalCreateEvenement');
       formCreateEvt.reset();
       renderAllViews();
@@ -3919,7 +3941,11 @@ function bindFormSubmissions() {
       if (!assertPermission('evenements', 'la modification d’un événement')) return;
       const id = document.getElementById('editEvtId').value;
       const titre = document.getElementById('editEvtTitre').value.trim();
-      const montant = Number(document.getElementById('editEvtMontant').value) || 5000;
+      const isFree = Boolean(document.getElementById('editEvtMontantLibre')?.checked);
+      const rawVal = document.getElementById('editEvtMontant').value;
+      const parsedVal = (rawVal === '' || rawVal === null) ? 0 : Math.max(0, Number(rawVal) || 0);
+      const montantLibre = isFree || parsedVal <= 0;
+      const montant = montantLibre ? 0 : parsedVal;
       const dateLimite = document.getElementById('editEvtDate').value;
       const statut = document.getElementById('editEvtStatut').value;
       const description = document.getElementById('editEvtDesc').value.trim();
@@ -3927,6 +3953,7 @@ function bindFormSubmissions() {
       TAGBA_DB.updateEvenement(id, {
         titre,
         montant,
+        montantLibre,
         dateLimite,
         statut,
         description
@@ -4019,7 +4046,7 @@ function loadConfigForm() {
   if (inputTrimestriel) inputTrimestriel.value = cfg.cotisationTrimestrielle || 1500;
   const inputCotisEvenement = document.getElementById('cfgCotisationEvenement');
   const inputEvenementActuel = document.getElementById('cfgEvenementActuel');
-  if (inputCotisEvenement) inputCotisEvenement.value = cfg.cotisationEvenement || 5000;
+  if (inputCotisEvenement) inputCotisEvenement.value = (cfg.cotisationEvenement !== undefined && cfg.cotisationEvenement !== null) ? cfg.cotisationEvenement : 5000;
   if (inputEvenementActuel) inputEvenementActuel.value = cfg.evenementActuel || 'Cotisation Sacrifice de la Mutuelle';
 
   if (inputDateDebut) inputDateDebut.value = cfg.dateDebutCotisations || '2026-10-04';
@@ -4779,7 +4806,8 @@ function renderGroupPaymentCard(family, chef, familyMembers = []) {
   const cotTypeSelect = document.getElementById('cotType');
   const isEventType = cotTypeSelect && cotTypeSelect.value === 'Événement';
   const activeEvt = isEventType ? TAGBA_DB.getActiveEvenement() : null;
-  const unitRate = isEventType ? Number(activeEvt?.montant || cfg.cotisationEvenement || 5000) : unitMonthly;
+  const isFreeEvt = isEventType && typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvt);
+  const unitRate = isEventType ? (isFreeEvt ? 0 : Number(activeEvt?.montant || cfg.cotisationEvenement || 5000)) : unitMonthly;
 
   // Fusionner les membres du foyer avec les membres supplémentaires ajoutés manuellement
   const baseMembers = [...familyMembers];
@@ -4819,9 +4847,9 @@ function renderGroupPaymentCard(family, chef, familyMembers = []) {
           ${isEventType ? `
             <div class="plage-duration-group">
               <span style="font-size: 11px; font-weight: 700; color: var(--gold-400); text-transform: uppercase;">
-                🎯 Montant Événement :
+                🎯 ${isFreeEvt ? 'Participation Libre (chacun donne ce qu\'il veut) :' : 'Montant Événement :'}
               </span>
-              <button type="button" class="plage-pill-btn active" onclick="applyPlageEventAmountAll(${unitRate})">${formatMoney(unitRate, cfg.currency)} (Fixé)</button>
+              ${!isFreeEvt ? `<button type="button" class="plage-pill-btn active" onclick="applyPlageEventAmountAll(${unitRate})">${formatMoney(unitRate, cfg.currency)} (Fixé)</button>` : ''}
               <button type="button" class="plage-pill-btn" onclick="applyPlageEventAmountAll(1000)">1 000</button>
               <button type="button" class="plage-pill-btn" onclick="applyPlageEventAmountAll(2000)">2 000</button>
               <button type="button" class="plage-pill-btn" onclick="applyPlageEventAmountAll(3000)">3 000</button>
@@ -4910,7 +4938,7 @@ function renderGroupPaymentCard(family, chef, familyMembers = []) {
                     </td>
                     <td>
                       ${isEventType ? `
-                        <input type="number" class="form-control form-control-sm plage-member-event-amount" id="eventAmount_${m.id}" value="${unitRate}" min="0" step="500" style="width: 110px; text-align: right; font-weight: 700; color: var(--gold-400); background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.3); border-radius: 4px; padding: 4px 6px;" oninput="onPlageMemberEventAmountChange('${m.id}')" title="Modifier le montant pour ce membre">
+                        <input type="number" class="form-control form-control-sm plage-member-event-amount" id="eventAmount_${m.id}" value="${isFreeEvt ? '' : unitRate}" placeholder="${isFreeEvt ? 'Libre' : '0'}" min="0" step="500" style="width: 110px; text-align: right; font-weight: 700; color: var(--gold-400); background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.3); border-radius: 4px; padding: 4px 6px;" oninput="onPlageMemberEventAmountChange('${m.id}')" title="Saisir librement le montant donné par ce membre">
                       ` : `
                         <select class="plage-months-select plage-member-months-select" id="monthsSelect_${m.id}" onchange="onPlageMemberMonthsChange('${m.id}')">
                           <option value="1" ${initialMonths === 1 ? 'selected' : ''}>1 mois</option>
@@ -5020,7 +5048,9 @@ function onFamilyRowCheckChange(memberId) {
         let rowAmt = months * unitMonthly;
         if (isEventType) {
           const evtInput = document.getElementById(`eventAmount_${memberId}`);
-          rowAmt = evtInput ? Number(evtInput.value || 0) : Number(TAGBA_DB.getActiveEvenement()?.montant || 4000);
+          const activeEvtRow = TAGBA_DB.getActiveEvenement();
+          const isFreeRow = typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvtRow);
+          rowAmt = evtInput ? Number(evtInput.value || 0) : (isFreeRow ? 0 : Number(activeEvtRow?.montant || 4000));
         }
         amountEl.textContent = formatMoney(rowAmt, cfg.currency);
         amountEl.style.opacity = '1';
@@ -5211,7 +5241,8 @@ function syncCotisationMontantField() {
     const cotTypeSelect = document.getElementById('cotType');
     const isEventType = cotTypeSelect && cotTypeSelect.value === 'Événement';
     const activeEvt = isEventType ? TAGBA_DB.getActiveEvenement() : null;
-    const unitRate = isEventType ? Number(activeEvt?.montant || cfg.cotisationEvenement || 5000) : unitMonthly;
+    const isFreeEvt = isEventType && typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvt);
+    const unitRate = isEventType ? (isFreeEvt ? 0 : Number(activeEvt?.montant || cfg.cotisationEvenement || 5000)) : unitMonthly;
 
     checkedRows.forEach(row => {
       let lineMontant = 0;
@@ -5255,20 +5286,26 @@ function syncCotisationMontantField() {
     const noticeEl = document.getElementById('cotMontantNotice');
 
     if (cotType === 'Événement') {
-      const activeEvt = TAGBA_DB.getActiveEvenement();
-      const unitEvent = Number(activeEvt?.montant || cfg.cotisationEvenement || 4000);
+      const cotEventSel = document.getElementById('cotEventSelect');
+      const selectedEvtId = cotEventSel ? cotEventSel.value : null;
+      const activeEvt = (selectedEvtId && (data.evenements || []).find(e => e.id === selectedEvtId)) || TAGBA_DB.getActiveEvenement();
+      const isFreeEvt = typeof isFreeAmountEvent === 'function' && isFreeAmountEvent(activeEvt);
+      const unitEvent = isFreeEvt ? 0 : Number(activeEvt?.montant || cfg.cotisationEvenement || 4000);
 
-      // Ne pré-remplir que si le champ est vide ou s'il s'agit d'un nouveau basculement vers Événement
-      if (!cotMontantInput.value || cotMontantInput.getAttribute('data-last-type') !== 'Événement') {
+      // Ne pré-remplir que si le champ est vide ou lors d'un basculement vers Événement
+      if (cotMontantInput.getAttribute('data-last-type') !== 'Événement') {
+        cotMontantInput.value = isFreeEvt ? '' : unitEvent;
+      } else if (!isFreeEvt && !cotMontantInput.value) {
         cotMontantInput.value = unitEvent;
       }
 
-      // RENDRE TOTALEMENT MODIFIABLE POUR PERMETTRE DE SAISIR UN AUTRE MONTANT QUE LE MONTANT FIXÉ
+      // RENDRE TOTALEMENT MODIFIABLE POUR PERMETTRE DE SAISIR UN MONTANT LIBRE
       cotMontantInput.readOnly = false;
       cotMontantInput.removeAttribute('readonly');
       cotMontantInput.style.cursor = 'text';
-      cotMontantInput.style.background = 'rgba(245, 158, 11, 0.08)';
-      cotMontantInput.style.borderColor = 'var(--gold-400)';
+      cotMontantInput.style.background = isFreeEvt ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 158, 11, 0.08)';
+      cotMontantInput.style.borderColor = isFreeEvt ? 'var(--emerald-400)' : 'var(--gold-400)';
+      cotMontantInput.placeholder = isFreeEvt ? 'Montant libre (chacun donne ce qu\'il veut)' : 'Montant';
       cotMontantInput.setAttribute('data-last-type', 'Événement');
 
       if (lockIcon) {
@@ -5276,7 +5313,11 @@ function syncCotisationMontantField() {
         lockIcon.title = 'Montant modifiable librement pour cet événement';
       }
       if (noticeEl) {
-        noticeEl.innerHTML = `🎯 Montant fixé : <strong>${formatMoney(unitEvent, cfg.currency)}</strong> — <span style="color: var(--gold-400); font-weight: 600;">(Vous pouvez saisir un montant différent si souhaité)</span>`;
+        if (isFreeEvt) {
+          noticeEl.innerHTML = `🎁 <strong style="color: var(--emerald-400);">Participation Libre</strong> — <span style="color: var(--text-secondary);">Pas de montant obligatoire : saisissez librement ce que le membre donne.</span>`;
+        } else {
+          noticeEl.innerHTML = `🎯 Montant fixé : <strong>${formatMoney(unitEvent, cfg.currency)}</strong> — <span style="color: var(--gold-400); font-weight: 600;">(Vous pouvez saisir un montant différent si souhaité)</span>`;
+        }
       }
 
       const quickPills = document.getElementById('cotEventQuickPills');
@@ -5284,8 +5325,13 @@ function syncCotisationMontantField() {
         quickPills.style.display = 'flex';
         const fixedPill = document.getElementById('btnPillFixedEvt');
         if (fixedPill) {
-          fixedPill.textContent = `${formatMoney(unitEvent, cfg.currency)} (Fixé)`;
-          fixedPill.onclick = () => setEventPaymentMontant(unitEvent);
+          if (isFreeEvt) {
+            fixedPill.style.display = 'none';
+          } else {
+            fixedPill.style.display = 'inline-block';
+            fixedPill.textContent = `${formatMoney(unitEvent, cfg.currency)} (Fixé)`;
+            fixedPill.onclick = () => setEventPaymentMontant(unitEvent);
+          }
         }
       }
     } else if (cotType === 'Exceptionnel') {
@@ -6669,9 +6715,10 @@ function populateEventSelects() {
       selectActive.innerHTML = evts.map(e => {
         const mLabel = getEvtMonth(e);
         const prefix = mLabel ? `[${mLabel}] ` : '';
+        const amtText = isFreeAmountEvent(e) ? '🎁 Participation Libre' : `${formatMoney(e.montant, curr)} / membre`;
         return `
         <option value="${e.id}" ${e.id === activeEvt.id ? 'selected' : ''}>
-          ${prefix}${e.titre} — ${formatMoney(e.montant, curr)} / membre (${e.statut || 'Actif'})
+          ${prefix}${e.titre} — ${amtText} (${e.statut || 'Actif'})
         </option>
         `;
       }).join('');
@@ -6687,9 +6734,10 @@ function populateEventSelects() {
       selectModal.innerHTML = evts.map(e => {
         const mLabel = getEvtMonth(e);
         const prefix = mLabel ? `[${mLabel}] ` : '';
+        const amtText = isFreeAmountEvent(e) ? '🎁 Participation Libre' : `${formatMoney(e.montant, curr)} / membre`;
         return `
-        <option value="${e.id}" ${e.id === activeEvt.id ? 'selected' : ''} data-amount="${e.montant}" data-title="${e.titre}">
-          ${prefix}${e.titre} — ${formatMoney(e.montant, curr)} / membre
+        <option value="${e.id}" ${e.id === activeEvt.id ? 'selected' : ''} data-amount="${e.montant}" data-free="${isFreeAmountEvent(e) ? '1' : '0'}" data-title="${e.titre}">
+          ${prefix}${e.titre} — ${amtText}
         </option>
         `;
       }).join('');
@@ -6718,21 +6766,68 @@ function onCotEventSelectChanged(eventId) {
     const cotPeriodeInput = document.getElementById('cotPeriode');
     const noticeEl = document.getElementById('cotEventChoiceNotice');
     const curr = data.config?.currency || 'FCFA';
+    const isFree = isFreeAmountEvent(evt);
 
-    if (cotMontantInput) cotMontantInput.value = evt.montant;
+    if (cotMontantInput) {
+      cotMontantInput.value = isFree ? '' : evt.montant;
+    }
     if (cotPeriodeInput) cotPeriodeInput.value = evt.titre;
     if (noticeEl) {
-      noticeEl.innerHTML = `Montant requis : <strong style="color: var(--emerald-400);">${formatMoney(evt.montant, curr)} / membre</strong> (${evt.titre})`;
+      if (isFree) {
+        noticeEl.innerHTML = `🎁 <strong style="color: var(--emerald-400);">Participation Libre</strong> : chacun donne le montant qu'il veut pour <strong>${evt.titre}</strong>.`;
+      } else {
+        noticeEl.innerHTML = `Montant requis : <strong style="color: var(--emerald-400);">${formatMoney(evt.montant, curr)} / membre</strong> (${evt.titre})`;
+      }
     }
     syncCotisationMontantField();
   }
 }
 
+function toggleEventFreeAmountMode(prefix) {
+  const cb = document.getElementById(`${prefix}EvtMontantLibre`);
+  const inp = document.getElementById(`${prefix}EvtMontant`);
+  if (!cb || !inp) return;
+  if (cb.checked) {
+    inp.value = 0;
+    inp.style.opacity = '0.6';
+    inp.placeholder = '🎁 Participation libre (0 = aucun minimum)';
+  } else {
+    if (!inp.value || Number(inp.value) <= 0) {
+      inp.value = 5000;
+    }
+    inp.style.opacity = '1';
+  }
+}
+
+function setEventFreeAmountMode(prefix, isFree, amount = 5000) {
+  const cb = document.getElementById(`${prefix}EvtMontantLibre`);
+  const inp = document.getElementById(`${prefix}EvtMontant`);
+  if (cb) cb.checked = Boolean(isFree);
+  if (inp) {
+    inp.value = isFree ? 0 : amount;
+    inp.style.opacity = isFree ? '0.6' : '1';
+  }
+}
+
+function onEventAmountInputChange(prefix) {
+  const cb = document.getElementById(`${prefix}EvtMontantLibre`);
+  const inp = document.getElementById(`${prefix}EvtMontant`);
+  if (!cb || !inp) return;
+  const val = Number(inp.value || 0);
+  cb.checked = (inp.value === '' || val <= 0);
+  inp.style.opacity = cb.checked ? '0.6' : '1';
+}
+
 function openModalCreateEvenement() {
   const form = document.getElementById('formCreateEvenement');
   if (form) form.reset();
+  const cbFree = document.getElementById('createEvtMontantLibre');
   const inputMontant = document.getElementById('createEvtMontant');
-  if (inputMontant) inputMontant.value = 5000;
+  if (cbFree) cbFree.checked = false;
+  if (inputMontant) {
+    inputMontant.value = 5000;
+    inputMontant.style.opacity = '1';
+  }
   const inputDate = document.getElementById('createEvtDate');
   if (inputDate) {
     const d = new Date();
@@ -6755,21 +6850,27 @@ function openModalEditEvenement(eventId = null) {
   const evt = evts.find(e => e.id === targetId) || TAGBA_DB.getActiveEvenement() || {
     id: 'evt-1',
     titre: data.config?.evenementActuel || 'Cotisation Sacrifice de la Mutuelle',
-    montant: Number(data.config?.cotisationEvenement || 5000),
+    montant: Number(data.config?.cotisationEvenement ?? 5000),
     dateLimite: '',
     statut: 'Actif',
     description: ''
   };
 
+  const isFree = isFreeAmountEvent(evt);
   const idEl = document.getElementById('editEvtId');
   const titEl = document.getElementById('editEvtTitre');
+  const cbFreeEl = document.getElementById('editEvtMontantLibre');
   const montEl = document.getElementById('editEvtMontant');
   const dateEl = document.getElementById('editEvtDate');
   const statEl = document.getElementById('editEvtStatut');
   const descEl = document.getElementById('editEvtDesc');
   if (idEl) idEl.value = evt.id || 'evt-1';
   if (titEl) titEl.value = evt.titre || '';
-  if (montEl) montEl.value = evt.montant || 5000;
+  if (cbFreeEl) cbFreeEl.checked = isFree;
+  if (montEl) {
+    montEl.value = isFree ? 0 : (evt.montant || 5000);
+    montEl.style.opacity = isFree ? '0.6' : '1';
+  }
   if (dateEl) dateEl.value = evt.dateLimite || '';
   if (statEl) statEl.value = evt.statut || 'Actif';
   if (descEl) descEl.value = evt.description || '';
@@ -6838,18 +6939,20 @@ function renderCotisationsEventsTracking() {
     const activeEvt = TAGBA_DB.getActiveEvenement() || {
       id: 'evt-1',
       titre: data.config?.evenementActuel || 'Cotisation Sacrifice de la Mutuelle',
-      montant: Number(data.config?.cotisationEvenement || 5000),
+      montant: Number(data.config?.cotisationEvenement ?? 5000),
       dateLimite: '2026-11-15',
       statut: 'Actif',
       description: 'Cotisation collective pour le sacrifice annuel et les bénédictions de la mutuelle'
     };
-    const unitEvent = Number(activeEvt.montant || cfg.cotisationEvenement || 5000);
+    const isFreeEvt = isFreeAmountEvent(activeEvt);
+    const unitEvent = isFreeEvt ? 0 : Number(activeEvt.montant || cfg.cotisationEvenement || 5000);
     const eventTitle = activeEvt.titre || 'Événement Spécial';
     const currency = cfg.currency || 'FCFA';
 
     // Mise à jour de la bannière
     const badgeStatusEl = document.getElementById('badgeEventStatus');
     const dateLimiteEl = document.getElementById('eventDateLimiteDisplay');
+    const bannerLabelEl = document.getElementById('cfgEventBannerAmountLabel');
     const badgeEl = document.getElementById('cfgDisplayEvenementBadge');
     const descEl = document.getElementById('eventDescDisplay');
 
@@ -6866,8 +6969,19 @@ function renderCotisationsEventsTracking() {
       dateLimiteEl.textContent = activeEvt.dateLimite ? `📅 Échéance : ${formatDate(activeEvt.dateLimite)}${mNomCap}` : '';
     }
 
-    if (badgeEl) badgeEl.textContent = `${formatMoney(unitEvent, currency)} / membre`;
-    if (descEl) descEl.textContent = activeEvt.description || 'Chaque membre cotise individuellement ou via son chef de famille pour financer cet événement.';
+    if (bannerLabelEl) {
+      bannerLabelEl.textContent = isFreeEvt ? 'Participation :' : 'Montant fixé à payer par membre :';
+    }
+    if (badgeEl) {
+      badgeEl.textContent = isFreeEvt
+        ? '🎁 Libre (Chacun donne ce qu\'il veut)'
+        : `${formatMoney(unitEvent, currency)} / membre`;
+    }
+    if (descEl) {
+      descEl.textContent = activeEvt.description || (isFreeEvt
+        ? 'Chacun contribue librement selon ses moyens (aucun montant obligatoire ni minimum exigé).'
+        : 'Chaque membre cotise individuellement ou via son chef de famille pour financer cet événement.');
+    }
 
     // Trouver uniquement les versements rattachés à cet événement spécifique (sans mélanger les autres événements)
     const eventCotisations = (data.cotisations || []).filter(c => doesCotisationMatchEvent(c, activeEvt));
@@ -6877,8 +6991,8 @@ function renderCotisationsEventsTracking() {
     const paidCount = (data.members || []).filter(m => paidMemberIds.has(m.id)).length;
     const pendingCount = Math.max(0, totalMembers - paidCount);
     const totalEncaiss = eventCotisations.reduce((acc, c) => acc + Number(c.montant || 0), 0);
-    const totalAttendu = totalMembers * unitEvent;
-    const resteRecouvrer = Math.max(0, totalAttendu - totalEncaiss);
+    const totalAttendu = isFreeEvt ? 0 : totalMembers * unitEvent;
+    const resteRecouvrer = isFreeEvt ? 0 : Math.max(0, totalAttendu - totalEncaiss);
     const percentPaid = totalMembers > 0 ? Math.round((paidCount / totalMembers) * 100) : 0;
 
     // Décompte détaillé avec sous-total par montant (ex: 34 × 4 000 (136 000) • 3 × 3 000 (9 000))
@@ -6909,10 +7023,10 @@ function renderCotisationsEventsTracking() {
     if (kpiTotal) kpiTotal.textContent = formatMoney(totalEncaiss, currency);
     if (kpiPaidCountSub) kpiPaidCountSub.textContent = `${eventCotisations.length} versement(s) reçu(s)${detailStr}`;
     if (kpiPaidMembers) kpiPaidMembers.textContent = `${paidCount} / ${totalMembers}`;
-    if (kpiPercentSub) kpiPercentSub.textContent = `${percentPaid}% de participation`;
-    if (kpiReste) kpiReste.textContent = formatMoney(resteRecouvrer, currency);
-    if (kpiPendingSub) kpiPendingSub.textContent = `${pendingCount} membre(s) en attente`;
-    if (kpiAttendu) kpiAttendu.textContent = formatMoney(totalAttendu, currency);
+    if (kpiPercentSub) kpiPercentSub.textContent = isFreeEvt ? `${percentPaid}% ont déjà donné` : `${percentPaid}% de participation`;
+    if (kpiReste) kpiReste.textContent = isFreeEvt ? '🎁 Libre' : formatMoney(resteRecouvrer, currency);
+    if (kpiPendingSub) kpiPendingSub.textContent = isFreeEvt ? `${pendingCount} membre(s) n'ont pas encore donné` : `${pendingCount} membre(s) en attente`;
+    if (kpiAttendu) kpiAttendu.textContent = isFreeEvt ? 'Sans minimum' : formatMoney(totalAttendu, currency);
 
     const fin = TAGBA_DB.getCaisseFinances();
     const evenementsSumEl = document.getElementById('evenementsSumDisplay');
@@ -6937,13 +7051,13 @@ function renderCotisationsEventsTracking() {
       membersToDisplay = membersToDisplay.filter(m => {
         const cots = eventCotisations.filter(c => (c.memberId === m.id || c.member_id === m.id));
         const paid = cots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
-        return paid < unitEvent;
+        return isFreeEvt ? paid <= 0 : paid < unitEvent;
       });
     } else if (filterStatus === 'PAID') {
       membersToDisplay = membersToDisplay.filter(m => {
         const cots = eventCotisations.filter(c => (c.memberId === m.id || c.member_id === m.id));
         const paid = cots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
-        return paid >= 3000; // Tous ceux ayant cotisé pour l'événement (3000, 4000, etc.)
+        return isFreeEvt ? paid > 0 : paid >= Math.min(3000, unitEvent);
       });
     }
 
@@ -6990,8 +7104,10 @@ function renderCotisationsEventsTracking() {
 
       if (hasPaid) {
         const totalPaidForMem = cotsForMem.reduce((s, c) => s + (Number(c.montant) || 0), 0);
-        const isPartial = totalPaidForMem < unitEvent;
-        if (isPartial) {
+        const isPartial = !isFreeEvt && totalPaidForMem < unitEvent;
+        if (isFreeEvt) {
+          statutBadge = `<span class="badge badge-success">✅ Donné (${formatMoney(totalPaidForMem, currency)})</span>`;
+        } else if (isPartial) {
           statutBadge = `<span class="badge badge-warning" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);">⚠️ Partiel (${formatMoney(totalPaidForMem, currency)} / ${formatMoney(unitEvent, currency)})</span>`;
         } else {
           statutBadge = `<span class="badge badge-success">✅ Payé (${formatMoney(totalPaidForMem, currency)})</span>`;
@@ -7006,15 +7122,21 @@ function renderCotisationsEventsTracking() {
             <button class="btn btn-sm btn-secondary" onclick="openReceiptModal('${lastCot.id}')" title="Voir le Reçu Officiel" style="white-space: nowrap; padding: 4px 8px; font-weight: 600;">
               🧾 Reçu
             </button>
-            ${isPartial ? `
+            ${isFreeEvt ? `
+              <button class="btn btn-sm btn-outline-success" onclick="quickPayMemberForEvent('${m.id}', '${activeEvt.id}')" title="Enregistrer un don / versement complémentaire" style="white-space: nowrap; padding: 4px 8px; border: 1px solid var(--emerald-500); color: var(--emerald-400); background: rgba(16, 185, 129, 0.12); font-weight: 700;">
+                ➕ Ajouter
+              </button>
+            ` : (isPartial ? `
               <button class="btn btn-sm btn-outline-warning" onclick="quickPayMemberForEvent('${m.id}', '${activeEvt.id}')" title="Compléter le versement (Reste ${formatMoney(unitEvent - totalPaidForMem, currency)})" style="white-space: nowrap; padding: 4px 8px; border: 1px solid #f59e0b; color: #fbbf24; background: rgba(245, 158, 11, 0.12); font-weight: 700;">
                 ➕ Compléter
               </button>
-            ` : ''}
+            ` : '')}
           </div>
         `;
       } else {
-        statutBadge = `<span class="badge badge-warning">⏳ En attente (${formatMoney(unitEvent, currency)})</span>`;
+        statutBadge = isFreeEvt
+          ? `<span class="badge" style="background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35);">🎁 Libre (Pas encore donné)</span>`
+          : `<span class="badge badge-warning">⏳ En attente (${formatMoney(unitEvent, currency)})</span>`;
         dateRecuCell = `<span style="color: var(--text-dim);">-</span>`;
         modeCell = `<span style="color: var(--text-dim);">-</span>`;
         actionBtn = `
@@ -7036,7 +7158,9 @@ function renderCotisationsEventsTracking() {
             </div>
           </td>
           <td style="white-space: nowrap;">
-            <strong style="color: var(--gold-400);">${formatMoney(unitEvent, currency)}</strong>
+            ${isFreeEvt
+              ? `<span class="badge" style="background: rgba(16, 185, 129, 0.12); color: var(--emerald-400); border: 1px solid rgba(16, 185, 129, 0.3);">🎁 Libre</span>`
+              : `<strong style="color: var(--gold-400);">${formatMoney(unitEvent, currency)}</strong>`}
           </td>
           <td style="white-space: nowrap;">${statutBadge}</td>
           <td style="white-space: nowrap;">${dateRecuCell}</td>
@@ -7058,16 +7182,17 @@ function quickPayMemberForEvent(memberId, eventId = null) {
     TAGBA_DB.save(data, true);
   }
   const activeEvt = TAGBA_DB.getActiveEvenement();
-  const unitEvent = Number(activeEvt?.montant || data.config?.cotisationEvenement || 4000);
+  const isFree = isFreeAmountEvent(activeEvt);
+  const unitEvent = isFree ? 0 : Number(activeEvt?.montant || data.config?.cotisationEvenement || 4000);
 
-  // Vérifier si le membre a déjà réglé sa cotisation pour cet événement
+  // Vérifier si le membre a déjà réglé sa cotisation pour cet événement (uniquement si montant fixe obligatoire)
   const eventCots = (data.cotisations || []).filter(c => {
     const isMem = (c.memberId === memberId || c.member_id === memberId);
     if (!isMem) return false;
     return doesCotisationMatchEvent(c, activeEvt);
   });
   const sumPaid = eventCots.reduce((s, c) => s + (Number(c.montant) || 0), 0);
-  if (sumPaid >= unitEvent) {
+  if (!isFree && sumPaid >= unitEvent) {
     showToast(`Ce membre a déjà réglé l'intégralité de sa cotisation pour cet événement (${formatMoney(sumPaid, data.config?.currency || 'FCFA')}). Chaque personne ne doit payer qu'une seule fois.`, 'info');
     return;
   }
@@ -7097,10 +7222,13 @@ function quickPayMemberForEvent(memberId, eventId = null) {
     cotPeriodeInput.value = activeEvt.titre;
   }
 
-  // Si versement partiel existant, pré-remplir le reste exact à payer, sinon montant exigé
+  // Si libre : laisser vide pour saisir librement ; sinon pré-remplir le reste exact à payer
   const cotMontantInput = document.getElementById('cotMontant');
   if (cotMontantInput) {
-    if (sumPaid > 0 && sumPaid < unitEvent) {
+    if (isFree) {
+      cotMontantInput.value = '';
+      cotMontantInput.focus();
+    } else if (sumPaid > 0 && sumPaid < unitEvent) {
       cotMontantInput.value = unitEvent - sumPaid;
     } else {
       cotMontantInput.value = unitEvent;
@@ -7118,8 +7246,9 @@ function openEventAddCotisationModal(memberId = null, eventId = null) {
   const activeEvt = TAGBA_DB.getActiveEvenement() || {
     id: 'evt-1',
     titre: data.config?.evenementActuel || 'Cotisation Sacrifice de la Mutuelle',
-    montant: Number(data.config?.cotisationEvenement || 5000)
+    montant: Number(data.config?.cotisationEvenement ?? 5000)
   };
+  const isFree = isFreeAmountEvent(activeEvt);
 
   openModal('modalAddCotisation');
   setVersementFormMode('individual', false);
@@ -7153,7 +7282,7 @@ function openEventAddCotisationModal(memberId = null, eventId = null) {
 
   const cotMontantInput = document.getElementById('cotMontant');
   if (cotMontantInput && activeEvt) {
-    cotMontantInput.value = activeEvt.montant || 5000;
+    cotMontantInput.value = isFree ? '' : (activeEvt.montant || 5000);
   }
 }
 
@@ -7432,6 +7561,9 @@ if (typeof window !== 'undefined') {
   window.onPlageMemberEventAmountChange = onPlageMemberEventAmountChange;
   window.openModalCreateEvenement = openModalCreateEvenement;
   window.openModalEditEvenement = openModalEditEvenement;
+  window.toggleEventFreeAmountMode = toggleEventFreeAmountMode;
+  window.setEventFreeAmountMode = setEventFreeAmountMode;
+  window.onEventAmountInputChange = onEventAmountInputChange;
   window.deleteCurrentEvenementConfirm = deleteCurrentEvenementConfirm;
   window.changeActiveEvent = changeActiveEvent;
   window.openEventAddCotisationModal = openEventAddCotisationModal;

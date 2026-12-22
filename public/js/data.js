@@ -62,6 +62,18 @@ const defaultData = {
   lastModified: 0
 };
 
+function isFreeAmountEvent(evt) {
+  if (!evt) return false;
+  if (evt.montantLibre === true) return true;
+  if (evt.montant === 0 || evt.montant === '0' || evt.montant === '' || evt.montant === null) return true;
+  const num = Number(evt.montant);
+  return !isNaN(num) && num <= 0;
+}
+
+if (typeof window !== 'undefined') {
+  window.isFreeAmountEvent = isFreeAmountEvent;
+}
+
 // Vérification d'intégrité de la liste des cotisations (sans blocage de membre)
 function cleanExcessCotisations(cotisations) {
   if (!Array.isArray(cotisations)) return [];
@@ -88,7 +100,8 @@ function cleanExcessCotisations(cotisations) {
     const mId = c.memberId || c.member_id;
     const isEvt = (c.type || '').toLowerCase().includes('venement') || (c.periode || '').toLowerCase().includes('khoroko') || (c.periode || '').toLowerCase().includes('sacrifice');
     if (isEvt && mId) {
-      const evtKey = `${mId}|${c.eventId || c.evenementId || 'evt-khoroko'}`;
+      // Conserver les versements multiples légitimes (avec reçus distincts) ; dédoublonner uniquement les doublons stricts
+      const evtKey = `${mId}|${c.eventId || c.evenementId || 'evt-khoroko'}|${c.recuNum || c.recu_num || c.id || ''}|${c.montant || 0}`;
       if (seenEventMembers.has(evtKey)) {
         // Ignorer les doublons stricts pour un même événement
         continue;
@@ -379,7 +392,9 @@ const TAGBA_DB = {
     const data = this.get();
     evt.id = evt.id || ('evt-' + Date.now());
     evt.titre = (evt.titre || 'Nouvel Événement').trim();
-    evt.montant = Number(evt.montant || 5000);
+    const isFree = Boolean(evt.montantLibre) || evt.montant === 0 || evt.montant === '0' || evt.montant === '' || evt.montant === null || evt.montant === undefined || Number(evt.montant) <= 0;
+    evt.montantLibre = isFree;
+    evt.montant = isFree ? 0 : Math.max(0, Number(evt.montant) || 0);
     evt.statut = evt.statut || 'Actif';
     evt.dateLimite = evt.dateLimite || new Date().toISOString().split('T')[0];
     evt.createdAt = evt.createdAt || new Date().toISOString().split('T')[0];
@@ -399,27 +414,38 @@ const TAGBA_DB = {
     if (idx === -1 && data.evenements.length > 0) {
       idx = 0;
     }
+    const normalizedUpdates = { ...updates };
+    if (normalizedUpdates.montantLibre === true || (normalizedUpdates.montant !== undefined && Number(normalizedUpdates.montant) <= 0)) {
+      normalizedUpdates.montantLibre = true;
+      normalizedUpdates.montant = 0;
+    } else if (normalizedUpdates.montant !== undefined) {
+      normalizedUpdates.montantLibre = false;
+      normalizedUpdates.montant = Number(normalizedUpdates.montant);
+    }
+
     if (idx !== -1) {
-      data.evenements[idx] = { ...data.evenements[idx], ...updates };
+      data.evenements[idx] = { ...data.evenements[idx], ...normalizedUpdates };
       if (data.config.activeEventId === id || !data.config.activeEventId) {
-        if (updates.titre) data.config.evenementActuel = updates.titre;
-        if (updates.montant) data.config.cotisationEvenement = Number(updates.montant);
+        if (normalizedUpdates.titre) data.config.evenementActuel = normalizedUpdates.titre;
+        if (normalizedUpdates.montant !== undefined) data.config.cotisationEvenement = Number(normalizedUpdates.montant);
       }
       this.save(data);
       return data.evenements[idx];
     } else {
+      const isFree = Boolean(normalizedUpdates.montantLibre) || Number(normalizedUpdates.montant || 0) <= 0;
       const newEvt = {
         id: id || ('evt-' + Date.now()),
-        titre: updates.titre || 'Événement',
-        montant: Number(updates.montant || 5000),
-        statut: updates.statut || 'Actif',
-        dateLimite: updates.dateLimite || new Date().toISOString().split('T')[0],
-        ...updates
+        titre: normalizedUpdates.titre || 'Événement',
+        montantLibre: isFree,
+        montant: isFree ? 0 : Number(normalizedUpdates.montant),
+        statut: normalizedUpdates.statut || 'Actif',
+        dateLimite: normalizedUpdates.dateLimite || new Date().toISOString().split('T')[0],
+        ...normalizedUpdates
       };
       data.evenements.push(newEvt);
       data.config.activeEventId = newEvt.id;
-      if (updates.titre) data.config.evenementActuel = updates.titre;
-      if (updates.montant) data.config.cotisationEvenement = Number(updates.montant);
+      if (normalizedUpdates.titre) data.config.evenementActuel = normalizedUpdates.titre;
+      if (normalizedUpdates.montant !== undefined) data.config.cotisationEvenement = Number(normalizedUpdates.montant);
       this.save(data);
       return newEvt;
     }
@@ -433,7 +459,7 @@ const TAGBA_DB = {
       data.config.activeEventId = data.evenements[0]?.id || null;
       if (data.evenements[0]) {
         data.config.evenementActuel = data.evenements[0].titre;
-        data.config.cotisationEvenement = data.evenements[0].montant;
+        data.config.cotisationEvenement = Number(data.evenements[0].montant || 0);
       }
     }
     this.save(data);
@@ -444,10 +470,14 @@ const TAGBA_DB = {
     const data = this.get();
     const evts = data.evenements || [];
     if (evts.length === 0) {
+      const cfgAmt = (data.config?.cotisationEvenement !== undefined && data.config?.cotisationEvenement !== null)
+        ? Number(data.config.cotisationEvenement)
+        : 0;
       return {
         id: 'evt-1',
         titre: data.config?.evenementActuel || 'Cotisation Sacrifice de la Mutuelle',
-        montant: Number(data.config?.cotisationEvenement || 5000),
+        montantLibre: cfgAmt <= 0,
+        montant: cfgAmt,
         dateLimite: '2026-11-15',
         statut: 'Actif',
         description: 'Cotisation collective pour le sacrifice annuel'
